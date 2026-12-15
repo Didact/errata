@@ -202,23 +202,31 @@ function StoryListPage() {
       // 1. Create the story
       const newStory = await api.stories.create({ name, description, coverImage })
 
-      // 2. Update settings if auto-apply is toggled
-      if (autoApplyLibrarian) {
-        await api.settings.update(newStory.id, { autoApplyLibrarianSuggestions: true })
-      }
-
-      // 3. Seed from a preset, or import a one-off bundle. Mutually exclusive
-      // in the UI (picking one clears the other), so at most one runs.
-      if (selectedPresetId) {
-        await api.presets.apply(selectedPresetId, newStory.id)
-      } else if (parsed) {
-        const entries: FragmentExportEntry[] = parsed._errata === 'fragment'
-          ? [{ ...(parsed as FragmentClipboardData).fragment, attachments: (parsed as FragmentClipboardData).attachments }]
-          : (parsed as FragmentBundleData).fragments.filter((_, i) => selectedIndices.has(i))
-
-        for (const entry of entries) {
-          await importFragmentEntry(newStory.id, entry)
+      // Steps 2-3 can fail after the story already exists. Delete it on their
+      // failure rather than leaving an empty, unlabeled story behind for the
+      // user to stumble on later — then rethrow so the dialog shows the error.
+      try {
+        // 2. Update settings if auto-apply is toggled
+        if (autoApplyLibrarian) {
+          await api.settings.update(newStory.id, { autoApplyLibrarianSuggestions: true })
         }
+
+        // 3. Seed from a preset, or import a one-off bundle. Mutually exclusive
+        // in the UI (picking one clears the other), so at most one runs.
+        if (selectedPresetId) {
+          await api.presets.apply(selectedPresetId, newStory.id)
+        } else if (parsed) {
+          const entries: FragmentExportEntry[] = parsed._errata === 'fragment'
+            ? [{ ...(parsed as FragmentClipboardData).fragment, attachments: (parsed as FragmentClipboardData).attachments }]
+            : (parsed as FragmentBundleData).fragments.filter((_, i) => selectedIndices.has(i))
+
+          for (const entry of entries) {
+            await importFragmentEntry(newStory.id, entry)
+          }
+        }
+      } catch (err) {
+        await api.stories.delete(newStory.id).catch(() => {})
+        throw err
       }
 
       return newStory
@@ -676,6 +684,12 @@ function StoryListPage() {
                     </div>
                   )}
                 </div>
+
+                {createMutation.isError && (
+                  <p className="text-xs text-destructive" data-component-id="story-create-error">
+                    {createMutation.error instanceof Error ? createMutation.error.message : 'Failed to create story.'}
+                  </p>
+                )}
 
                 <div className="flex justify-end">
                   <Button type="submit" disabled={createMutation.isPending} data-component-id="story-create-submit">
